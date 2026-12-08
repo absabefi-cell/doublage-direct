@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    /** Au retour du laboratoire, si un essai a été choisi, on recharge l'écran avec ses réglages. */
+    private val labo = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val d = resources.displayMetrics.density
@@ -106,6 +111,11 @@ class MainActivity : ComponentActivity() {
             text = "Toutes les langues → traduction parlée, sans serveur"
             textSize = 14f
             setPadding(0, dp(2), 0, dp(10))
+        })
+
+        col.addView(Button(this).apply {
+            text = "Laboratoire de son"
+            setOnClickListener { labo.launch(Intent(this@MainActivity, LaboActivity::class.java)) }
         })
 
         // ---------- Langues ----------
@@ -557,6 +567,10 @@ class MainActivity : ComponentActivity() {
     private fun demarrer() {
         if (DoublageService.enMarche) {
             statut.text = "Déjà en marche. Arrête d'abord pour changer de langue."
+            return
+        }
+        if (LaboService.enMarche) {
+            statut.text = "Le laboratoire enregistre. Attends la fin."
             return
         }
         if (source() == cible()) {

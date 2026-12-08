@@ -28,6 +28,17 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <activity
+            android:name=".LaboActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:launchMode="singleTop" />
+
+        <service
+            android:name=".LaboService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <!-- V9 : « Accès aux notifications » pour lire le lecteur YouTube (titre, chaîne, position) -->
         <service
             android:name=".EcouteNotifications"
