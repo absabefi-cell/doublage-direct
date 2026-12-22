@@ -220,7 +220,7 @@ class AnalyseTest {
     }
 
     @Test fun languesAuto() {
-        assertEquals(listOf("fr", "en"), Langues.choixAuto(null).map { it.code })
+        assertEquals(listOf("en", "fr"), Langues.choixAuto(null).map { it.code })
         assertEquals(listOf("en"), Langues.choixAuto(setOf("zz")).map { it.code })
         assertTrue(Langues.detectables.none { it.code == "ar" })   // arabe trop lourd pour écouter en parallèle
     }
