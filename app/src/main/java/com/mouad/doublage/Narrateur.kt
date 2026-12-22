@@ -114,6 +114,7 @@ class Narrateur(private val session: Int) {
             if (vitesse != 1f || hauteur != 1f)
                 piste.playbackParams = PlaybackParams().setSpeed(vitesse).setPitch(hauteur)
             piste.play()
+            val debut = System.currentTimeMillis()
             var i = 0
             while (i < s.pcm.size) {
                 if (fini || j != jeton.get()) return false
@@ -122,9 +123,15 @@ class Narrateur(private val session: Int) {
                 i += n
             }
             piste.stop()   // joue ce qui reste dans le tampon
-            val limite = System.currentTimeMillis() + 4000
-            while (piste.playbackHeadPosition in 1 until s.pcm.size && System.currentTimeMillis() < limite) {
+            // Phrase courte : tout est déjà dans le tampon alors que le son n'a pas commencé (position 0).
+            // On attend donc la fin réelle, ou au plus la durée prévue et une marge.
+            val limite = debut + (s.pcm.size * 1000L / s.taux / vitesse).toLong() + 800
+            var commence = false
+            while (System.currentTimeMillis() < limite) {
                 if (fini || j != jeton.get()) return false
+                val p = piste.playbackHeadPosition
+                if (p >= s.pcm.size || (commence && p == 0)) break
+                if (p > 0) commence = true
                 Thread.sleep(15)
             }
             return true
