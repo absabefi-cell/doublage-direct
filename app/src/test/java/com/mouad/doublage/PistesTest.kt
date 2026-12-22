@@ -147,4 +147,9 @@ class PistesTest {
         assertEquals(null, VoixInternes.choisie(VoixInternes.TELEPHONE, "fr"))
         assertEquals(null, VoixInternes.choisie(null, "tr"))
     }
+
+    @Test fun languesDesFilmsEnPremier() {
+        assertEquals(listOf("en", "tr", "ko", "es", "fr"), Langues.sources.take(5).map { it.code })
+        assertEquals(Langues.toutes.count { it.vosk != null }, Langues.sources.size)
+    }
 }

@@ -14,6 +14,9 @@ object Langues {
     /** Au-delà de cette taille, le modèle est trop lourd pour écouter en parallèle (détection auto). */
     const val MAX_MO_AUTO = 150
 
+    /** Langues des films regardés le plus souvent : en haut de la liste. */
+    val PRINCIPALES get() = listOf("en", "tr", "ko", "es", "fr")
+
     /** Langues qu'on peut reconnaître en mode automatique. */
     val detectables get() = sources.filter { it.tailleMo <= MAX_MO_AUTO }
 
@@ -65,6 +68,7 @@ object Langues {
 
     /** Langues possibles pour la vidéo originale (il faut un modèle d'écoute). */
     val sources = toutes.filter { it.vosk != null }
+        .sortedBy { l -> PRINCIPALES.indexOf(l.code).let { if (it < 0) PRINCIPALES.size else it } }
 
     fun trouver(code: String?): Langue =
         if (code == AUTO) Langue(AUTO, "Détection automatique") else toutes.firstOrNull { it.code == code } ?: toutes[1]
