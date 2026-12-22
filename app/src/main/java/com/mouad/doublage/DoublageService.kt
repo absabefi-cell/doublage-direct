@@ -743,7 +743,7 @@ class DoublageService : Service() {
         val a = TranslateLanguage.fromLanguageTag(de) ?: return false
         val b = TranslateLanguage.fromLanguageTag(cible) ?: return false
         val t = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(a).setTargetLanguage(b).build())
-        val faites: MutableList<String?> = java.util.Collections.synchronizedList(MutableList(lignes.size) { null })
+        val faites: MutableList<String?> = java.util.Collections.synchronizedList(MutableList<String?>(lignes.size) { null })
         var annonce = false
         var erreurs = 0
         try {
