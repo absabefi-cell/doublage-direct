@@ -37,6 +37,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var spHomme: Spinner
     private lateinit var spFemme: Spinner
     private lateinit var triVoix: TextView
+    private lateinit var spNarrateur: Spinner
+    private lateinit var btEcouter: Button
+    private var narrateur: Narrateur? = null
+    private var ecouteEnCours = false
     private lateinit var btBulle: Button
     private lateinit var btAuto: Button
     private lateinit var etatLangues: TextView
@@ -175,7 +179,24 @@ class MainActivity : ComponentActivity() {
         col.addView(cbBaisser)
 
         // ---------- Voix ----------
-        titre("Voix")
+        titre("Narrateur")
+        col.addView(CheckBox(this).apply {
+            text = "Une seule voix raconte tout, le film continue en dessous (décoché : une voix par personnage)"
+            isChecked = prefs.getBoolean("narrateur", true)
+            setOnCheckedChangeListener { _, b -> prefs.edit().putBoolean("narrateur", b).apply() }
+        })
+        spNarrateur = Spinner(this); col.addView(spNarrateur)
+        btEcouter = Button(this).apply {
+            text = "Écouter cette voix"
+            setOnClickListener { ecouterNarrateur() }
+        }
+        col.addView(btEcouter)
+        col.addView(TextView(this).apply {
+            text = "Vitesse, hauteur, graves, aigus et volume se règlent plus bas, ou avec le bouton ⋮ pendant le film."
+            textSize = 12f
+        })
+
+        titre("Voix des personnages (sans narrateur)")
         col.addView(petit("Voix homme (garçon = même voix, plus aiguë)"))
         spHomme = Spinner(this); col.addView(spHomme)
         col.addView(Button(this).apply {
@@ -344,7 +365,75 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    // ---------- Narrateur ----------
+
+    private fun remplirNarrateurs() {
+        val l = cible()
+        val internes = VoixInternes.pour(l)
+        val cles = internes.map { it.cle } + VoixInternes.TELEPHONE + voixToutes.map { it.name }
+        val noms = internes.map { it.nom + if (VoixInternes.prete(this, it) == null) " (${it.tailleMo} Mo à télécharger)" else "" } +
+            "Voix du téléphone, par défaut" + voixToutes.mapIndexed { i, v -> "Téléphone : " + nomAffiche(v, i) }
+        spNarrateur.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, noms)
+        val c = prefs.getString("narrateur_$l", null)
+        spNarrateur.setSelection((if (c == null) 0 else cles.indexOf(c)).coerceAtLeast(0))
+        spNarrateur.onItemSelectedListener = choix {
+            // Rien d'enregistré tant que l'utilisateur n'a pas changé le choix
+            val actuel = prefs.getString("narrateur_$l", null) ?: cles.first()
+            if (cles[it] != actuel) prefs.edit().putString("narrateur_$l", cles[it]).apply()
+        }
+    }
+
+    private fun phraseEssai() = when (cible()) {
+        "ar" -> "في تلك الليلة، كانت المدينة نائمة. لم يكن أحد يعلم ما الذي سيحدث."
+        "fr" -> "Cette nuit-là, la ville dormait. Personne ne se doutait de ce qui allait se passer."
+        "en" -> "That night, the city was asleep. No one knew what was about to happen."
+        else -> "1 2 3 4 5"
+    }
+
+    /** Fait parler la voix choisie avec les réglages actuels (la télécharge la première fois). */
+    private fun ecouterNarrateur() {
+        if (ecouteEnCours) return
+        val l = cible()
+        val choisi = prefs.getString("narrateur_$l", null)
+        val v = VoixInternes.choisie(choisi, l)
+        val vitesse = prefs.getFloat("vitesse", 1.2f)
+        val hauteur = prefs.getFloat("hauteur", 1.0f)
+        val pct = prefs.getInt("volume", 100)
+        val vol = volEssai ?: Volume(this).also { volEssai = it }
+        vol.tonalite(prefs.getInt("graves", 0), prefs.getInt("aigus", 0))
+        val params = vol.params(pct)
+        if (v == null) {
+            val t = essai ?: return
+            val va = voixToutes.firstOrNull { it.name == choisi }
+            if (va != null) t.voice = va else t.language = locale()
+            t.setSpeechRate(vitesse); t.setPitch(hauteur)
+            t.speak(phraseEssai(), TextToSpeech.QUEUE_FLUSH, params, "narrateur")
+            return
+        }
+        val n = narrateur ?: Narrateur(vol.session).also { narrateur = it }
+        val texte = phraseEssai()
+        ecouteEnCours = true
+        fun fini(message: String?) = runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            ecouteEnCours = false
+            btEcouter.text = message ?: "Écouter cette voix"
+        }
+        val nouvelle = VoixInternes.prete(this, v) == null
+        btEcouter.text = "Préparation de la voix..."
+        Thread {
+            try {
+                val d = VoixInternes.telecharger(this, v) { p -> runOnUiThread { btEcouter.text = "Téléchargement : $p %" } }
+                n.charger(v, d)
+                if (nouvelle) runOnUiThread { if (!isDestroyed) remplirNarrateurs() }
+                n.parler(texte, vitesse, 1f, hauteur, Analyse.volumeTts(pct)) { ok ->
+                    fini(if (ok) null else "Cette voix n'a pas marché. Réessayer")
+                }
+            } catch (e: Exception) { fini("Échec (${e.message}). Réessayer") }
+        }.start()
+    }
+
     override fun onDestroy() {
+        narrateur?.liberer()
         essai?.shutdown()
         volEssai?.liberer()
         super.onDestroy()
@@ -387,6 +476,7 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putString(cle, if (pos == 0) null else liste[pos - 1].name).apply()
             }
         }
+        remplirNarrateurs()
         lier(spHomme, voixHommes, "voix_homme_$l")
         lier(spFemme, voixFemmes, "voix_femme_$l")
         if (voixToutes.isEmpty()) statut.text =
@@ -467,7 +557,7 @@ class MainActivity : ComponentActivity() {
 
     private fun ecoutePrete(l: Langue) = l.code == Langues.VOSK_INCLUS || Modeles.pret(this, l) != null
 
-    private fun voixPrete() = voixToutes.isNotEmpty()
+    private fun voixPrete() = voixToutes.isNotEmpty() || VoixInternes.pour(cible()).any { VoixInternes.prete(this, it) != null }
 
     private fun majNotif() {
         if (!::btNotif.isInitialized) return
@@ -495,7 +585,8 @@ class MainActivity : ComponentActivity() {
                     else if (manque.isEmpty()) "✓ Traduction ${sources.joinToString { Langues.nom(it) }} → ${Langues.nom(c)}"
                     else "✗ Traduction ${sources.joinToString { Langues.nom(it) }} → ${Langues.nom(c)} (environ ${manque.size * 30} Mo)"
                 etatLangues.text = lignes.joinToString("\n") + "\n" + tr
-                val tout = languesEcoute().all { ecoutePrete(it) } && manque.isEmpty()
+                val vn = if (prefs.getBoolean("narrateur", true)) VoixInternes.choisie(prefs.getString("narrateur_$c", null), c) else null
+                val tout = languesEcoute().all { ecoutePrete(it) } && manque.isEmpty() && (vn == null || VoixInternes.prete(this, vn) != null)
                 btPreparer.visibility = if (tout) View.GONE else View.VISIBLE
             }
     }
@@ -527,8 +618,14 @@ class MainActivity : ComponentActivity() {
                         t.downloadModelIfNeeded(com.google.mlkit.common.model.DownloadConditions.Builder().build()))
                 } catch (e: Exception) { erreur = "Traduction : ${e.message}" } finally { t.close() }
             }
+            // La voix du narrateur aussi, pour ne rien attendre au début du film
+            if (prefs.getBoolean("narrateur", true)) VoixInternes.choisie(prefs.getString("narrateur_$c", null), c)?.let { v ->
+                try { VoixInternes.telecharger(this, v) { p -> dire("Voix ${v.nom} : $p % (${v.tailleMo} Mo)") } }
+                catch (e: Exception) { erreur = "Voix ${v.nom} : ${e.message}" }
+            }
             runOnUiThread {
                 preparation = false
+                if (!isDestroyed) remplirNarrateurs()
                 btPreparer.isEnabled = true
                 majPreparation()
                 statut.text = erreur?.let { "Préparation incomplète ($it). Vérifie Internet et réessaie." }

@@ -2,3 +2,4 @@ build/
 .gradle/
 app/src/main/assets/
 local.properties
+app/libs/

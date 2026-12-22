@@ -40,16 +40,7 @@ object Modeles {
         val d = dossier(ctx, l)
         val zip = File(ctx.filesDir, "vosk/$nom.zip.part")
         zip.parentFile?.mkdirs()
-        var essais = 0
-        while (true) {
-            try {
-                if (morceau(URL("https://alphacephei.com/vosk/models/$nom.zip"), zip, progres)) break
-                if (++essais >= 8) throw java.io.IOException("téléchargement incomplet")
-            } catch (e: java.io.IOException) {
-                if (++essais >= 8) throw java.io.IOException("connexion coupée ($essais essais) : ${e.message}")
-                Thread.sleep(2000L * essais)
-            }
-        }
+        recuperer(URL("https://alphacephei.com/vosk/models/$nom.zip"), zip, progres)
         d.deleteRecursively(); d.mkdirs()
         val base = d.canonicalPath + File.separator
         try { ZipInputStream(zip.inputStream().buffered()).use { z ->
@@ -69,6 +60,20 @@ object Modeles {
         zip.delete()
         File(d, "ok").writeText(nom)
         return trouverRacine(d) ?: throw IllegalStateException("Modèle ${l.nom} incomplet")
+    }
+
+    /** Télécharge un fichier en entier, en reprenant où on était si la connexion coupe. */
+    fun recuperer(url: URL, vers: File, progres: (Int) -> Unit) {
+        var essais = 0
+        while (true) {
+            try {
+                if (morceau(url, vers, progres)) return
+                if (++essais >= 8) throw java.io.IOException("téléchargement incomplet")
+            } catch (e: java.io.IOException) {
+                if (++essais >= 8) throw java.io.IOException("connexion coupée ($essais essais) : ${e.message}")
+                Thread.sleep(2000L * essais)
+            }
+        }
     }
 
     /** Télécharge la suite du fichier. true = fichier complet. */

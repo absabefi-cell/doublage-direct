@@ -95,6 +95,26 @@ class Bulle(service: Context, private val prefs: SharedPreferences, private val 
             text = "Recommencer (nouvelle vidéo)"
             setOnClickListener { prefs.edit().putLong("recommencer", System.currentTimeMillis()).apply() }
         })
+        if (prefs.getBoolean("narrateur", true)) {
+            val cible = prefs.getString("cible", "fr") ?: "fr"
+            val cle = "narrateur_$cible"
+            // Seulement les voix déjà téléchargées, plus celle du téléphone
+            val choix = VoixInternes.pour(cible).filter { VoixInternes.prete(ctx, it) != null }.map { it.cle to it.nom } +
+                (VoixInternes.TELEPHONE to "Voix du téléphone")
+            fun actuel(): Int {
+                val c = VoixInternes.choisie(prefs.getString(cle, null), cible)?.cle ?: VoixInternes.TELEPHONE
+                return choix.indexOfFirst { it.first == c }.coerceAtLeast(0)
+            }
+            col.addView(Button(ctx).apply {
+                text = "Narrateur : ${choix[actuel()].second} (changer)"
+                isEnabled = choix.size > 1
+                setOnClickListener {
+                    val c = choix[(actuel() + 1) % choix.size]
+                    prefs.edit().putString(cle, c.first).apply()
+                    text = "Narrateur : ${c.second} (changer)"
+                }
+            })
+        }
         Reglages.ajouter(ctx, col, prefs, complet = true, couleurTexte = Color.parseColor("#222222"), essai = true)
         val ligne = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, 0) }
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)

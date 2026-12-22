@@ -160,6 +160,12 @@ object Pistes {
         return dire to i
     }
 
+    /** Prochaine réplique à traduire : à partir de la position de la vidéo, puis celles d'avant. null = tout est fait. */
+    fun aTraduire(faites: List<String?>, depart: Int): Int? {
+        for (i in depart.coerceAtLeast(0) until faites.size) if (faites[i] == null) return i
+        return faites.indexOfFirst { it == null }.takeIf { it >= 0 }
+    }
+
     /** Vitesse minimale de la voix pour que la traduction tienne dans le temps de la réplique. */
     fun vitesseMin(texte: String, dureeMs: Long, lettresParSeconde: Float = 14f): Float {
         if (dureeMs <= 0) return 1f

@@ -52,7 +52,9 @@ object Reglages {
         }
         curseur("Vitesse de la voix", "vitesse", 60, 250, 120, true) { "x%.2f".format(it / 100f) }
         curseur("Hauteur de la voix", "hauteur", 60, 180, 100, true) { "x%.2f".format(it / 100f) }
-        curseur("Force des émotions", "emotions", 0, 100, 60, false) {
+        curseur("Graves de la voix", "graves", -10, 10, 0, false) { if (it > 0) "+$it (plus profonde)" else "$it" }
+        curseur("Aigus de la voix", "aigus", -10, 10, 0, false) { if (it > 0) "+$it (plus claire)" else if (it < 0) "$it (plus douce)" else "0" }
+        curseur("Force des émotions (sans narrateur)", "emotions", 0, 100, 60, false) {
             "$it %" + if (it == 0) " (voix neutre)" else ""
         }
         col.addView(android.widget.CheckBox(ctx).apply {

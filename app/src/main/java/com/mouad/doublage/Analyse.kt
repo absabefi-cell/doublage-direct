@@ -151,6 +151,23 @@ object Analyse {
     fun gainMb(pourcent: Int): Int =
         if (pourcent <= 100) 0 else (2000 * Math.log10(pourcent.coerceAtMost(300) / 100.0)).toInt()
 
+    /** Correction d'une bande de l'égaliseur, en millibels : graves sous 400 Hz, aigus au-dessus de 2 500 Hz. */
+    fun niveauBande(hz: Int, graves: Int, aigus: Int): Int = when {
+        hz <= 400 -> graves * 100
+        hz >= 2500 -> aigus * 100
+        else -> 0
+    }
+
+    /**
+     * Vitesse du narrateur : celle choisie, plus rapide si la phrase est longue ou s'il y a du retard,
+     * mais jamais au point de ne plus comprendre. Retourne le rattrapage à ajouter à la vitesse choisie.
+     */
+    fun rattrapage(vitesse: Float, vitesseMin: Float, enRetard: Int): Float {
+        val v = vitesse.coerceAtLeast(0.3f)
+        val voulue = minOf(maxOf(v, vitesseMin) * (1f + 0.15f * enRetard), maxOf(v, 1.7f))
+        return (voulue / v).coerceIn(1f, 2f)
+    }
+
     /** Niveau approximatif (dB) d'un cran de volume si le téléphone ne le donne pas. */
     fun dbApprox(i: Int, max: Int): Float =
         if (i <= 0) -96f else (50.0 * (i - max) / max.coerceAtLeast(1)).toFloat()

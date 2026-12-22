@@ -54,6 +54,7 @@ class DoublageService : Service() {
     private var record: AudioRecord? = null
     private var tts: TextToSpeech? = null
     private var volume: Volume? = null
+    private var narrateur: Narrateur? = null
     private var fil: Thread? = null
     @Volatile private var actif = false
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
@@ -90,9 +91,10 @@ class DoublageService : Service() {
     // ----- Sous-titres YouTube (V9) -----
     private var suivi: SuiviLecteur? = null
     @Volatile private var repliques: List<Pistes.Replique>? = null
-    @Volatile private var trads: List<String> = emptyList()
+    @Volatile private var trads: MutableList<String?> = ArrayList()
     @Volatile private var origines: List<String>? = null
-    private var prochaine = 0
+    @Volatile private var prochaine = 0
+    private var dernierLot: List<String> = emptyList()
     private var dernierePos = -1L
     private var dernierTic = 0L
     private val recherche = AtomicInteger(0)
@@ -108,6 +110,8 @@ class DoublageService : Service() {
         when (cle) {
             "volume" -> volume?.params(prefs.getInt("volume", 100), compensationMb)
             "volume_original" -> if (indexAvant >= 0) { rendreFocus(); if (parle) prendreFocus() }
+            "graves", "aigus" -> volume?.tonalite(prefs.getInt("graves", 0), prefs.getInt("aigus", 0))
+            "narrateur", "narrateur_$cible" -> chargerNarrateur(essai = true)
             "essai" -> essaiReglage()
             "recommencer" -> recommencer(redetecter = true)
             "sous_titres" -> majSousTitres()
@@ -175,6 +179,7 @@ class DoublageService : Service() {
             })
         }
 
+        chargerNarrateur(essai = false)
         demarrerSuivi()
         if (choixSource == Langues.AUTO) {
             chargerModeles(Langues.choixAuto(prefs.getStringSet("auto_langues", null)))
@@ -185,6 +190,48 @@ class DoublageService : Service() {
             preparerTraducteur(source) {}
             chargerModeles(listOf(Langues.trouver(source)))
         }
+    }
+
+    // ---------- Narrateur : une seule voix qui raconte par-dessus le film ----------
+
+    private fun modeNarrateur() = prefs.getBoolean("narrateur", true)
+
+    /** Voix interne à utiliser, ou null (voix du téléphone, ou mode personnages). */
+    private fun voixNarrateur(): VoixInterne? =
+        if (modeNarrateur()) VoixInternes.choisie(prefs.getString("narrateur_$cible", null), cible) else null
+
+    private fun sortie(): Volume = volume ?: Volume(this).also {
+        volume = it
+        it.tonalite(prefs.getInt("graves", 0), prefs.getInt("aigus", 0))
+    }
+
+    /** Télécharge au besoin et charge la voix. En attendant, c'est la voix du téléphone qui parle. */
+    private fun chargerNarrateur(essai: Boolean) {
+        val v = voixNarrateur()
+        if (v == null) { if (essai) essaiReglage(); return }
+        val n = narrateur ?: Narrateur(sortie().session).also { narrateur = it }
+        Thread {
+            try {
+                val d = VoixInternes.telecharger(this, v) { p ->
+                    if (enMarche) statut("Téléchargement de la voix ${v.nom} : $p % (une seule fois)")
+                }
+                if (!enMarche || voixNarrateur() != v) return@Thread
+                n.charger(v, d)
+                principal.post { dernierLot = emptyList(); if (essai && enMarche) essaiReglage() }
+            } catch (e: Exception) {
+                if (enMarche) statut("Voix ${v.nom} indisponible (${e.message}). La voix du téléphone la remplace.")
+            }
+        }.start()
+    }
+
+    /** Fabrique d'avance la voix des prochaines répliques. */
+    private fun preparerSuite() {
+        val n = narrateur?.takeIf { it.pret && voixNarrateur() != null } ?: return
+        val t = trads
+        val l = (prochaine until minOf(prochaine + 6, t.size)).mapNotNull { t[it]?.takeIf { s -> s.isNotBlank() } }
+        if (l.isEmpty() || l == dernierLot) return
+        dernierLot = l
+        n.preparer(l, prefs.getFloat("vitesse", 1.2f))
     }
 
     private fun locale(): Locale = Locale.forLanguageTag(Langues.codeVoix(cible))
@@ -448,7 +495,7 @@ class DoublageService : Service() {
     private fun viderParole() {
         file.forEach { p -> p.entree?.let { etat(it, SousTitre.Etat.NOUVELLE) } }
         file.clear()
-        if (parle) tts?.stop()
+        if (parle) { tts?.stop(); narrateur?.taire() }
         parle = false
         idEnCours = null
         rendreFocus()
@@ -504,8 +551,11 @@ class DoublageService : Service() {
             p.entree?.let { etat(it, SousTitre.Etat.ERREUR) }
         }
         parle = false
-        rendreFocus()
+        // Narrateur : le film reste bas entre deux phrases proches, au lieu de monter et descendre sans arrêt
+        if (modeNarrateur()) { principal.removeCallbacks(remonter); principal.postDelayed(remonter, 2500) } else rendreFocus()
     }
+
+    private val remonter = Runnable { if (!parle) rendreFocus() }
 
     private fun genre(f0: Float): Int = Analyse.genre(
         f0, prefs.getInt("seuil_femme", 165), prefs.getInt("seuil_enfant", 290),
@@ -515,6 +565,7 @@ class DoublageService : Service() {
 
     /** Parle tout de suite (la file est gérée par suivante()). */
     private fun dire(t: String, f0: Float, energie: Float, debit: Float, enRetard: Int, vitesseMin: Float = 0f): Boolean {
+        if (modeNarrateur()) return raconter(t, enRetard, vitesseMin)
         val tt = tts ?: return false
         val g = if (prefs.getBoolean("auto", true)) genre(f0) else prefs.getInt("defaut", Analyse.HOMME)
         val nomVoix = prefs.getString(if (Analyse.base(g) == Analyse.HOMME) "voix_homme_$cible" else "voix_femme_$cible", null)
@@ -536,7 +587,7 @@ class DoublageService : Service() {
         val id = "u" + System.nanoTime()
         if (baisser) prendreFocus()
         val pct = (prefs.getInt("volume", 100) * e[0]).toInt().coerceIn(10, 300)
-        val vol = (volume ?: Volume(this).also { volume = it }).params(pct, compensationMb)
+        val vol = sortie().params(pct, compensationMb)
         idEnCours = id
         parle = true
         val ok = tt.speak(t, TextToSpeech.QUEUE_FLUSH, vol, id) == TextToSpeech.SUCCESS
@@ -547,10 +598,43 @@ class DoublageService : Service() {
         return true
     }
 
+    /** Mode narrateur : toujours la même voix, posée, sans imiter les personnages. */
+    private fun raconter(t: String, enRetard: Int, vitesseMin: Float): Boolean {
+        val vitesse = prefs.getFloat("vitesse", 1.2f)
+        val plus = Analyse.rattrapage(vitesse, vitesseMin, enRetard)
+        val hauteur = prefs.getFloat("hauteur", 1.0f)
+        val pct = prefs.getInt("volume", 100)
+        val id = "u" + System.nanoTime()
+        if (baisser) prendreFocus()
+        val vol = sortie().params(pct, compensationMb)
+        val n = narrateur?.takeIf { it.pret && voixNarrateur() != null }
+        idEnCours = id
+        parle = true
+        if (n != null) {
+            n.parler(t, vitesse, plus, hauteur, Analyse.volumeTts(pct)) { finParole(id) }
+        } else {
+            val tt = tts
+            if (tt != null) {
+                val choix = prefs.getString("narrateur_$cible", null)
+                val v = tt.voices?.firstOrNull { it.name == choix }
+                if (v != null) tt.voice = v else tt.language = locale()
+                tt.setSpeechRate(minOf(vitesse * plus, 2.5f))
+                tt.setPitch(hauteur)
+            }
+            if (tt?.speak(t, TextToSpeech.QUEUE_FLUSH, vol, id) != TextToSpeech.SUCCESS) {
+                idEnCours = null; parle = false; return false
+            }
+        }
+        principal.postDelayed({ if (idEnCours == id) { idEnCours = null; parle = false; narrateur?.taire(); suivante() } },
+            Analyse.dureeMaxParole(t.length, vitesse))
+        return true
+    }
+
     /** Un curseur du panneau ⋮ vient d'être lâché : on redit la dernière phrase avec le nouveau réglage. */
     private fun essaiReglage() {
         val t = dTraduction.ifBlank { if (cible == "ar") "تجربة الصوت" else if (cible == "fr") "Essai de la voix" else "1 2 3" }
         file.clear()
+        if (parle) { idEnCours = null; tts?.stop(); narrateur?.taire() }
         generation.get().let { file.addLast(Phrase(t, 0f, 0f, 0f, System.currentTimeMillis(), it)) }
         suivante()
     }
@@ -622,7 +706,7 @@ class DoublageService : Service() {
 
     private fun videoChangee(titre: String, chaine: String, dureeMs: Long) {
         val n = recherche.incrementAndGet()
-        repliques = null; origines = null; trads = emptyList()
+        repliques = null; origines = null; trads = ArrayList()
         principal.post { viderParole() }
         statut("Recherche des sous-titres de « $titre »...")
         Thread {
@@ -635,37 +719,45 @@ class DoublageService : Service() {
                 statut("Pas de sous-titres pour cette vidéo : j'écoute et je traduis (${Langues.trouver(source.ifBlank { "en" }).nom}).")
                 return@Thread
             }
-            var lignes = res.repliques.map { it.texte }
-            var orig: List<String>? = null
-            if (res.langue != cible) {
-                statut("Sous-titres trouvés : ${res.description}. Traduction de ${lignes.size} répliques...")
-                val t = traduireTout(res.langue, lignes)
-                if (t == null) {
-                    statut("Sous-titres trouvés mais la traduction a échoué : j'écoute et je traduis.")
-                    return@Thread
-                }
-                orig = lignes; lignes = t
-            }
-            if (n != recherche.get()) return@Thread
-            principal.post {
-                trads = lignes; origines = orig
-                repliques = res.repliques
+            val lignes = res.repliques.map { it.texte }
+            fun demarrer(t: MutableList<String?>, orig: List<String>?) = principal.post {
+                if (n != recherche.get()) return@post
+                trads = t; origines = orig
                 prochaine = Pistes.indexA(res.repliques, suivi?.position() ?: 0L)
                 dernierePos = -1L
+                repliques = res.repliques
                 statut("Sous-titres : ${res.description}. Traduction calée sur la vidéo.")
             }
+            if (res.langue == cible) { demarrer(ArrayList(lignes), null); return@Thread }
+            statut("Sous-titres trouvés : ${res.description}. Je traduis d'avance...")
+            if (!traduireDavance(res.langue, lignes, n, Pistes.indexA(res.repliques, suivi?.position() ?: 0L)) { demarrer(it, lignes) })
+                statut("Sous-titres trouvés mais la traduction a échoué : j'écoute et je traduis.")
         }.start()
     }
 
-    /** Traduit toutes les répliques d'un coup (hors du fil principal). null si impossible. */
-    private fun traduireTout(de: String, lignes: List<String>): List<String>? {
-        val a = TranslateLanguage.fromLanguageTag(de) ?: return null
-        val b = TranslateLanguage.fromLanguageTag(cible) ?: return null
+    /**
+     * Traduit les répliques en commençant par celles qui arrivent dans la vidéo. pret() est appelé dès que
+     * les premières sont prêtes : on n'attend pas la traduction du film entier. false si impossible.
+     */
+    private fun traduireDavance(de: String, lignes: List<String>, n: Int, depart: Int, pret: (MutableList<String?>) -> Unit): Boolean {
+        val a = TranslateLanguage.fromLanguageTag(de) ?: return false
+        val b = TranslateLanguage.fromLanguageTag(cible) ?: return false
         val t = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(a).setTargetLanguage(b).build())
-        return try {
+        val faites: MutableList<String?> = java.util.Collections.synchronizedList(MutableList(lignes.size) { null })
+        var annonce = false
+        var erreurs = 0
+        try {
             com.google.android.gms.tasks.Tasks.await(t.downloadModelIfNeeded(DownloadConditions.Builder().build()))
-            lignes.map { com.google.android.gms.tasks.Tasks.await(t.translate(it)) }
-        } catch (_: Exception) { null } finally { t.close() }
+            var combien = 0
+            while (enMarche && n == recherche.get()) {
+                val i = Pistes.aTraduire(faites, if (annonce && trads === faites) prochaine else depart) ?: break
+                faites[i] = try { com.google.android.gms.tasks.Tasks.await(t.translate(lignes[i])).also { erreurs = 0 } }
+                    catch (e: java.util.concurrent.ExecutionException) { if (++erreurs >= 5 && !annonce) throw e; "" }
+                if (!annonce && ++combien >= 5) { annonce = true; pret(faites) }
+            }
+            if (!annonce) pret(faites)
+            return true
+        } catch (_: Exception) { return annonce } finally { t.close() }
     }
 
     /** Hauteur et énergie de la voix depuis un moment donné (ou les 1,5 dernières secondes). */
@@ -688,6 +780,7 @@ class DoublageService : Service() {
             if (!s.enLecture()) {
                 // Pause : on se tait tout de suite
                 if (parle || file.isNotEmpty()) viderParole()
+                preparerSuite()
                 dernierePos = pos; dernierTic = maintenant
                 return
             }
@@ -698,9 +791,11 @@ class DoublageService : Service() {
             }
             dernierePos = pos; dernierTic = maintenant
             // On attend 250 ms après le début de la réplique pour entendre la voix (homme, femme, enfant)
-            val (dire, suite) = Pistes.aDire(l, prochaine, pos, avance = -250)
+            // (le narrateur n'en a pas besoin : il part tout de suite)
+            val (dire, suite) = Pistes.aDire(l, prochaine, pos, avance = if (modeNarrateur()) 100 else -250)
             prochaine = suite
             for (i in dire) direReplique(l, i, pos, maintenant)
+            preparerSuite()
         }
     }
 
@@ -806,6 +901,8 @@ class DoublageService : Service() {
         projection = null
         tts?.stop()
         tts?.shutdown()
+        principal.removeCallbacks(remonter)
+        narrateur?.liberer()
         volume?.liberer()
         traducteurs.values.forEach { it.close() }
         modeles.values.forEach { it.close() }

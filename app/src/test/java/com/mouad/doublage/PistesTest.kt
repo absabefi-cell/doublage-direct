@@ -117,4 +117,34 @@ class PistesTest {
         assertEquals("kurulus osman 1 bolum", Pistes.normaliser("Kuruluş Osman: 1. Bölüm"))
         assertEquals("iyiyim", Pistes.normaliser("İyiyim!"))
     }
+
+    @Test fun traduireDAbordCeQuiArrive() {
+        val f = mutableListOf<String?>(null, null, "x", null)
+        assertEquals(3, Pistes.aTraduire(f, 2))
+        f[3] = ""                                         // ratée : on ne la refait pas sans fin
+        assertEquals(0, Pistes.aTraduire(f, 2))
+        f[0] = "a"; f[1] = "b"
+        assertEquals(null, Pistes.aTraduire(f, 0))
+    }
+
+    @Test fun vitesseDuNarrateur() {
+        assertEquals(1f, Analyse.rattrapage(1.2f, 0.5f, 0), 0.001f)        // phrase courte : vitesse choisie
+        assertEquals(1.25f, Analyse.rattrapage(1.2f, 1.5f, 0), 0.001f)     // phrase longue
+        assertEquals(1.7f / 1.2f, Analyse.rattrapage(1.2f, 2f, 2), 0.001f) // jamais incompréhensible
+        assertEquals(1f, Analyse.rattrapage(2.2f, 0.5f, 0), 0.001f)        // l'utilisateur veut plus vite : on respecte
+    }
+
+    @Test fun tonalite() {
+        assertEquals(600, Analyse.niveauBande(60, 6, -4))
+        assertEquals(0, Analyse.niveauBande(1000, 6, -4))
+        assertEquals(-400, Analyse.niveauBande(14000, 6, -4))
+    }
+
+    @Test fun choixDeLaVoix() {
+        assertEquals("tom", VoixInternes.choisie(null, "fr")?.id)
+        assertEquals("kareem", VoixInternes.choisie(null, "ar")?.id)
+        assertEquals("pierre", VoixInternes.choisie("interne:pierre", "fr")?.id)
+        assertEquals(null, VoixInternes.choisie(VoixInternes.TELEPHONE, "fr"))
+        assertEquals(null, VoixInternes.choisie(null, "tr"))
+    }
 }
